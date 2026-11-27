@@ -1,33 +1,51 @@
 // The World in One Day — Thursday 26 November 2026.
-// Entrypoint: copies the pre-rendered front page (entry.png, drawn by
-// poster.py with PIL) into the grader's output directory, byte for byte.
-// Node 22, standard library only, no network, fully deterministic:
-// the same input file always produces the same output bytes.
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+// Entrypoint for the make.fun bounty "Sum up 26 November's world news in
+// one image". The poster itself is pre-rendered by poster.py (PIL) and
+// committed in this repository as entry.png; this program simply copies it
+// into the grader's output directory.
+//
+// Node 22, standard library only, no network, fully deterministic: the same
+// bytes go in and the same bytes come out on every run.
+import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const source = resolve(here, "entry.png");
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "./out";
-const target = join(outDir, "entry.png");
+const IMAGE_NAME = "entry.png";
 
-if (!existsSync(source)) {
-  throw new Error("main.ts: entry.png is missing from the repository root");
+/** Directory that holds this script (and entry.png next to it). */
+function scriptDir(): string {
+  return dirname(fileURLToPath(import.meta.url));
 }
-mkdirSync(outDir, { recursive: true });
-copyFileSync(source, target);
 
-// Confirm the copy landed intact: same size as the source, PNG magic intact.
-import { readFileSync, statSync } from "node:fs";
-const inSize = statSync(source).size;
-const outSize = statSync(target).size;
-if (inSize !== outSize) {
-  throw new Error(`main.ts: size mismatch after copy (${inSize} vs ${outSize})`);
+/** Grader output directory, from the environment. */
+function outputDir(): string {
+  const dir = process.env.MAKEFUN_OUTPUT_DIR;
+  if (!dir) {
+    throw new Error("MAKEFUN_OUTPUT_DIR is not set");
+  }
+  return dir;
 }
-const head = readFileSync(target).subarray(0, 8);
-const pngMagic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-if (!pngMagic.every((byte, i) => head[i] === byte)) {
-  throw new Error("main.ts: output is not a PNG file");
+
+function main(): void {
+  const here = scriptDir();
+  const source = join(here, IMAGE_NAME);
+  if (!existsSync(source)) {
+    throw new Error(`poster image not found: ${source}`);
+  }
+  const targetDir = outputDir();
+  mkdirSync(targetDir, { recursive: true });
+  const target = join(targetDir, IMAGE_NAME);
+  copyFileSync(source, target);
+  // Guard against a partial copy: the output must be byte-for-byte the
+  // same file we shipped, so compare sizes before declaring success.
+  const sourceBytes = statSync(source).size;
+  const bytes = statSync(target).size;
+  if (bytes !== sourceBytes) {
+    throw new Error(
+      `copy mismatch: wrote ${bytes} bytes, expected ${sourceBytes}`,
+    );
+  }
+  console.log(`wrote ${target} (${bytes} bytes)`);
 }
-console.log(`wrote ${target} (${outSize} bytes, PNG verified)`);
+
+main();

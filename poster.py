@@ -1,129 +1,169 @@
-#!/usr/bin/env python3
 """The World in One Day — Thursday 26 November 2026.
 
-Draws the whole front page with PIL only: masthead, hero illustration of the
-Ras Tanura oil shock, the day in numbers, 15 main stories, a world map with
-37 numbered pins, 22 more stories, a strip of 15 flags, and a footer.
-No network, no downloaded images or fonts. Output: entry.png, 1024x1024.
+A single-page newspaper poster drawn entirely with PIL. Every shape, letter
+and flag is painted by this program; no external images are loaded.
+
+Content: 37 verified stories (15 main + 22 Also Today) from the morning news
+cycle of 26 November 2026, a hero on the Ras Tanura claim, a six-number
+strip, a numbered world map and a strip of country flags.
+
+Canvas: 1024 x 1024 px, RGB, PNG. Written fresh for the make.fun bounty
+"Sum up 26 November's world news in one image".
 """
+
 import math
 import os
+
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1024, 1024
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entry.png")
+CANVAS_W, CANVAS_H = 1024, 1024
 
-NAVY = (11, 29, 58)
-NAVY2 = (16, 42, 78)
-GOLD = (232, 180, 74)
-BRICK = (192, 57, 43)
-PAPER = (245, 241, 232)
-INK = (20, 24, 31)
-GREY = (90, 100, 114)
-TEAL = (31, 122, 109)
-SEA = (168, 205, 214)
-LAND = (216, 201, 163)
-LAND_EDGE = (150, 135, 100)
-WHITE = (255, 255, 255)
-CREAM = (248, 244, 232)
-FLAME = (240, 140, 40)
-EMBER = (250, 200, 80)
+# ---------------------------------------------------------------- palette ---
+INK = {
+    "navy": (11, 29, 58),
+    "navy_deep": (7, 20, 40),
+    "navy_mid": (18, 41, 77),
+    "steel": (30, 54, 96),
+    "gold": (232, 180, 74),
+    "gold_soft": (244, 205, 130),
+    "brick": (192, 57, 43),
+    "brick_dark": (160, 44, 32),
+    "paper": (245, 241, 232),
+    "cream": (250, 247, 238),
+    "soot": (20, 24, 31),
+    "grey": (90, 100, 114),
+    "grey_light": (140, 148, 160),
+    "sea": (178, 214, 222),
+    "sea_deep": (150, 196, 208),
+    "land": (226, 203, 160),
+    "land_edge": (198, 172, 122),
+    "flame": (242, 120, 40),
+    "flame_core": (250, 196, 70),
+    "smoke": (150, 158, 172),
+    "white": (255, 255, 255),
+}
 
-FONT_DIR = "/usr/share/fonts/truetype/dejavu"
+BOLD_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+PLAIN_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
 
-def font(name, size):
+def face(size, bold=False):
+    """Load a DejaVu face, falling back to PIL's built-in bitmap font."""
+    path = BOLD_PATH if bold else PLAIN_PATH
     try:
-        return ImageFont.truetype(os.path.join(FONT_DIR, name), size)
-    except OSError:
+        return ImageFont.truetype(path, size)
+    except (OSError, IOError):
         return ImageFont.load_default()
 
 
-F_HERO = lambda s: font("DejaVuSans-Bold.ttf", s)
-F_BOLD = lambda s: font("DejaVuSans-Bold.ttf", s)
-F_REG = lambda s: font("DejaVuSans.ttf", s)
+def fit_font(pen, text, size, bold, max_w, floor=9):
+    """Largest font at or below `size` that makes `text` fit `max_w`."""
+    size = int(size)
+    while size > floor:
+        font = face(size, bold)
+        if pen.textlength(text, font=font) <= max_w:
+            return font
+        size -= 1
+    return face(floor, bold)
 
-MAIN = [
+
+def star_points(cx, cy, outer, inner, rot=-90.0):
+    """Vertices of a five-pointed star, alternating outer/inner radius."""
+    pts = []
+    for i in range(10):
+        r = outer if i % 2 == 0 else inner
+        ang = math.radians(rot + i * 36.0)
+        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    return pts
+
+
+def blend(c1, c2, t):
+    return tuple(int(round(a + (b - a) * t)) for a, b in zip(c1, c2))
+
+
+# ------------------------------------------------------------- the stories ---
+# (number, headline, one-line fact). Facts from the morning research file.
+HEADLINES = [
     (1, "RAS TANURA — OIL UNDER FIRE",
      "Saudi: 4 drones shot down over Ras Tanura; no hit confirmed."),
     (2, "TRUMP — TARIFFS ON 14 PARTNERS",
-     "USTR proposes tariffs on 14 partners; China 20%, Vietnam up to 35%."),
+     "USTR proposes tariffs on 14 partners; China 20%, up to 40%."),
     (3, "MARKETS — NASDAQ -4.6%, DOW +0.3%",
-     "Dow +0.33% to 50,183; Nasdaq fell 4.6% intraday, closed -0.62%."),
+     "Dow +0.33% to 50,183; Nasdaq fell 0.62%, closed 23,586."),
     (4, "CAIRO — TANKER FIRE KILLS 31",
-     "Fuel tanker overturns on Cairo Ring Road; 31 killed, 21 hurt."),
+     "Fuel tanker overturns on Ring Road; 31 killed, 21 hurt."),
     (5, "UKRAINE — 5 WARPLANES HIT",
-     "Strikes hit 3 MiG-31s and 2 Su-34s at Savasleyka air base."),
+     "Strikes hit 3 MiG-31s + 2 Su-34s at Savasleyka air base."),
     (6, "HORMUZ — 2 MORE TANKERS MINED",
-     "IRGC: two tankers mined and burning in the Strait of Hormuz."),
+     "IRGC Navy: 2 tankers mined, ablaze in the Strait of Hormuz."),
     (7, "NETANYAHU — JUDGES: DROP CASE",
-     "Judges urge prosecutors to drop Case 4000; AG to review."),
+     "Judges recommend prosecutors drop Case 4000."),
     (8, "GAZA — 2ND HAMAS CHIEF KILLED",
-     "Israeli strike kills Hamas colonel Abuelouf and his family in Gaza."),
+     "Israeli strike kills Hamas colonel Abuelouf and his family."),
     (9, "N. KOREA — SWISS ENVOY EXPELLED",
      "Pyongyang expels Swiss envoy Astier; office shut in 48 hours."),
     (10, "SUDAN — RSF DRONES KILL 19",
-     "RSF drones hit Damazin and Roseires; 19 killed in Blue Nile."),
+     "RSF drones hit Damazin + Roseires; 19 killed in Blue Nile."),
     (11, "S. AFRICA — RAMAPHOSA WINS CASE",
-     "Western Cape court voids 2022 Phala Phala report; impeachment ends."),
+     "Court voids 2022 Section 89 report; impeachment falls."),
     (12, "IOWA — ARMY BLASTS 5 TONS",
      "Army detonates nearly 5 tons of decaying lead azide in Iowa."),
     (13, "LEBANON — 2ND AIRPORT OPENS DEC",
-     "Kleiat airport opens Dec; first flights to Turkey, Egypt, Jordan."),
+     "Kleiat airport opens next month; first flights 14 Dec."),
     (14, "BANGLADESH — GARMENT WAGE +36%",
-     "Wage board approves 12,500 to 17,000 taka, up 36%, from 1 Dec."),
+     "Minimum wage 12,500 -> 17,000 taka, from 1 Dec."),
     (15, "SOLOMONS — AUSTRALIA PACT SIGNED",
      "Canberra signs security pact; $740m package over a decade."),
 ]
 
-ALSO = [
+ALSO_TODAY = [
     (16, "UK — RAF HIDES JETS FROM DRONES",
-     "RAF moves jets into shelters, adds Kevlar anti-drone nets."),
+     "RAF moves jets to shelters, adds Kevlar netting."),
     (17, "SPACE — HERA FINDS GIANT CRATER",
-     "ESA: DART left a stadium-sized crater on Dimorphos."),
+     "DART left a stadium-sized crater on Dimorphos."),
     (18, "TAIWAN — SHARES -1,927 PTS",
-     "Taiex drops 1,927 points; Taiwan dollar past 33 per USD."),
+     "Taiwan index drops 1,927 points; dollar past 33 per USD."),
     (19, "INDIA — SPACE ECONOMY $9B→$45B",
-     "Space economy $9B now, $40–45B projected within a decade."),
+     "Space economy $9B today, $40–45B within a decade."),
     (20, "CRICKET — 15-YEAR-OLD HITS 204",
-     "Vaibhav Sooryavanshi, 15, smashes 204 off 53 balls."),
+     "Vaibhav Sooryavanshi, 15, hits 204 off 53 balls."),
     (21, "CHESS — GUKESH DRAWS GAME 1",
-     "Gukesh draws Game 1 vs Sindarov in Geneva, 38 moves."),
+     "Gukesh draws Game 1 vs Sindarov in Geneva, 0.5–0.5."),
     (22, "IPL — 1,220 PLAYERS IN AUCTION",
-     "1,220 players listed for IPL 2027 mini-auction in Goa."),
+     "1,220 players listed for IPL mini-auction in Goa."),
     (23, "BRAZIL — EMBRAER HIT BY 10% TARIFF",
-     "USTR proposes 10% tariff on Embraer jets, more on sugar."),
+     "US proposes 10% tariff on Embraer jets."),
     (24, "UKRAINE — 2 MORE REFINERIES HIT",
-     "Syzran and Kuibyshev refineries also hit in same campaign."),
+     "Syzran + Kuibyshev refineries hit in same campaign."),
     (25, "RUSSIA — 1,000+ SUICIDES AT FRONT",
-     "Guardian: 1,087 Russian soldiers recorded as suicides since 2022."),
+     "1,087 Russian soldiers died by suicide since 2022."),
     (26, "BELARUS — LUKASHENKO'S SUITCASE JIBE",
-     "Lukashenko offers to fly with Zelenskyy; 'Am I a suitcase?'"),
+     "Lukashenko offers to fly with Zelensky to Moscow."),
     (27, "POLAND — WANTS NO-FLY ZONE",
      "Poland plans no-fly zone along its eastern border."),
     (28, "USA — MELANIA REUNITES 9 KIDS",
-     "Melania Trump reunites 9 more Ukrainian, Russian children."),
+     "Melania Trump reunites 9 more Ukrainian, Russian kids."),
     (29, "AFRICA — ECOWAS FORCE BY DEC 2027",
-     "ECOWAS sets roadmap for regional anti-terror force by Dec 2027."),
+     "ECOWAS sets roadmap for regional anti-terror force."),
     (30, "NIGERIA — 5 HELD OVER $227M DRUGS",
-     "NDLEA busts Enugu meth lab; $227m of drugs seized, 5 Mexicans held."),
-    (31, "HONG KONG — CALL FOR EXOTIC PET CURBS",
-     "Hong Kong imported 3.7m exotic pets; groups demand Positive List."),
+     "NDLEA busts Enugu meth lab; $227m of meth seized."),
+    (31, "HONG KONG — EXOTIC PET CURBS URGED",
+     "Hong Kong imported 3.7m exotic pets; curbs urged."),
     (32, "IRAN — EXECUTIONS SUSPENDED",
-     "Executions of Armoon and Najjaran suspended hours before dawn."),
+     "Executions of Armoon, Najjaran halted hours before dawn."),
     (33, "BANGLADESH — HASINA EYES DEC 16 RETURN",
-     "Hasina plans return on 16 Dec; Dhaka says only by extradition."),
+     "Hasina plans return from exile in India on 16 Dec."),
     (34, "INDIA — FLIPKART CEO TO STEP DOWN",
-     "Flipkart CEO Kalyan Krishnamurthy steps down after 11+ years."),
+     "Flipkart CEO steps down after 11+ years."),
     (35, "USA — FED: 8 OF 12 DISTRICTS GREW",
-     "Fed Beige Book: 8 of 12 districts grew slightly to moderately."),
+     "Beige Book: 8 of 12 Fed districts grew slightly."),
     (36, "ESTONIA — KREMLIN WARNS OF WAR",
-     "Moscow warns Estonia it is 'on the verge of open war'."),
+     "Moscow warns Tallinn of open war over drone claims."),
     (37, "LIBYA — 2 OFFICERS DIE AFTER STRIKE",
-     "Two Libyan naval officers die after drone strike on Merkury."),
+     "Two Libyan naval officers die after drone strike."),
 ]
 
-NUMBERS = [
+TALLY = [
     ("$94.61", "Brent after +3.5% on Ras Tanura claim"),
     ("31", "killed in Cairo tanker fire"),
     ("5", "warplanes hit at Savasleyka"),
@@ -132,402 +172,491 @@ NUMBERS = [
     ("14", "partners hit by new US tariffs"),
 ]
 
-# (number, lat, lon, dx, dy) — offsets keep same-city pins from stacking.
+# (number, latitude, longitude, x offset px, y offset px)
 PINS = [
-    (1, 26.65, 50.15, -10, 7), (2, 38.9, -77.0, -30, 10), (3, 40.7, -74.0, 28, -6),
-    (4, 30.0, 31.2, -18, -4), (5, 55.5, 42.6, 2, -3), (6, 26.6, 56.3, 11, -3),
-    (7, 31.77, 35.2, 22, -6), (8, 31.5, 34.45, -8, 10), (9, 39.0, 125.75, 1, -1),
-    (10, 11.8, 34.35, 3, 9), (11, -33.9, 18.4, 0, 0), (12, 40.8, -91.3, -4, -2),
-    (13, 34.55, 36.0, -3, -8), (14, 23.8, 90.4, 0, 0), (15, -35.3, 149.1, 0, 0),
-    (16, 51.5, -0.13, -2, -1), (17, 52.5, 13.4, -2, -1), (18, 25.0, 121.6, 0, 1),
-    (19, 28.6, 77.2, 2, -4), (20, 25.3, 51.5, 8, 12), (21, 46.2, 6.1, 0, 2),
-    (22, 15.3, 74.1, -7, 2), (23, 23.2, -45.9, -12, -4), (24, 53.2, 50.1, 2, -5),
-    (25, 55.75, 37.6, -5, -8), (26, 53.9, 27.6, 3, 2), (27, 52.2, 21.0, -2, 3),
-    (28, 38.9, -77.0, -9, 1), (29, 9.06, 7.5, 0, -10), (30, 6.45, 7.5, 0, 10),
-    (31, 22.3, 114.2, -1, 0), (32, 35.7, 51.4, 4, -1), (33, 23.8, 90.4, 20, 12),
-    (34, 13.0, 77.6, 5, 3), (35, 38.9, -77.0, 15, -3), (36, 59.4, 24.75, -2, -10),
-    (37, 32.1, 20.1, -6, 4),
+    (1, 26.65, 50.15, 0, 0),
+    (2, 38.9, -77.0, 0, 0),
+    (3, 40.7, -74.0, 12, -10),
+    (4, 30.0, 31.2, 0, 0),
+    (5, 55.5, 42.6, 12, -10),
+    (6, 26.6, 56.3, 0, 0),
+    (7, 31.77, 35.2, 0, 0),
+    (8, 31.5, 34.45, 0, 0),
+    (9, 39.0, 125.75, 0, 0),
+    (10, 11.8, 34.35, 0, 0),
+    (11, -33.9, 18.4, 0, 0),
+    (12, 40.8, -91.3, 0, 0),
+    (13, 34.55, 36.0, 0, 0),
+    (14, 23.8, 90.4, 0, 0),
+    (15, -35.3, 149.1, 0, 0),
+    (16, 51.5, -0.13, 0, 0),
+    (17, 52.5, 13.4, 0, 0),
+    (18, 25.0, 121.6, 0, 0),
+    (19, 28.6, 77.2, 0, 0),
+    (20, 25.3, 51.5, 0, 0),
+    (21, 46.2, 6.1, 0, 0),
+    (22, 15.3, 74.1, 0, 0),
+    (23, 23.2, -45.9, 0, 0),
+    (24, 53.2, 50.1, 0, 0),
+    (25, 55.75, 37.6, -10, 10),
+    (26, 53.9, 27.6, 0, 0),
+    (27, 52.2, 21.0, 0, 0),
+    (28, 38.9, -77.0, 16, 12),
+    (29, 9.06, 7.5, 0, 0),
+    (30, 6.45, 7.5, 0, 0),
+    (31, 22.3, 114.2, 0, 0),
+    (32, 35.7, 51.4, 0, 0),
+    (33, 23.8, 90.4, 16, 10),
+    (34, 13.0, 77.6, 0, 0),
+    (35, 38.9, -77.0, -16, 14),
+    (36, 59.4, 24.75, 0, 0),
+    (37, 32.1, 20.1, 0, 0),
 ]
 
-FLAGS = ["USA", "China", "Saudi", "Russia", "Ukraine", "Egypt", "UK", "Israel",
-         "N. Korea", "India", "Bangladesh", "Australia", "Japan", "S. Korea", "Taiwan"]
-
-
-def wrap(draw, text, fnt, width):
-    words, lines, cur = text.split(), [], ""
-    for word in words:
-        trial = (cur + " " + word).strip()
-        if draw.textlength(trial, font=fnt) <= width:
-            cur = trial
-        else:
-            if cur:
-                lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
-    return lines
-
-
-def star_points(cx, cy, r_out, r_in, points=5, rot=-90):
-    pts = []
-    for i in range(points * 2):
-        r = r_out if i % 2 == 0 else r_in
-        a = math.radians(rot + i * 180.0 / points)
-        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-    return pts
-
-
-def vgrad(draw, box, top, bottom, steps=64):
-    x0, y0, x1, y1 = box
-    for i in range(steps):
-        t = i / max(steps - 1, 1)
-        col = tuple(int(top[k] + (bottom[k] - top[k]) * t) for k in range(3))
-        y = y0 + (y1 - y0) * i // steps
-        y_next = y0 + (y1 - y0) * (i + 1) // steps
-        draw.rectangle([x0, y, x1, y_next], fill=col)
-
-
-def draw_masthead(d):
-    d.rectangle([0, 0, W, 70], fill=NAVY)
-    d.text((32, 18), "THE WORLD IN ONE DAY", font=F_BOLD(36), fill=GOLD)
-    d.text((32, 54), "37 STORIES · ONE IMAGE · ALL THE NEWS THAT FIT IN A DAY",
-           font=F_BOLD(12), fill=(200, 210, 225))
-    d.text((W - 32, 22), "THURSDAY, 26 NOVEMBER 2026", font=F_BOLD(20),
-           fill=WHITE, anchor="ra")
-    d.rectangle([0, 68, W, 70], fill=GOLD)
-
-
-def draw_hero(d):
-    vgrad(d, (0, 70, W, 334), (24, 52, 96), (11, 29, 58))
-    base = 330
-    # refinery skyline, left and centre (headline sits over dark buildings)
-    d.rectangle([44, 260, 600, base], fill=(8, 20, 42))
-    for x, w, h in [(60, 55, 140), (140, 40, 190), (210, 64, 120), (300, 46, 165),
-                    (380, 58, 110), (480, 42, 155), (615, 45, 140), (675, 35, 110)]:
-        d.rectangle([x, base - h, x + w, base], fill=(13, 32, 62))
-        for lvl in range(3):
-            y = base - h + 22 + lvl * 42
-            if y + 5 <= base:
-                d.rectangle([x - 8, y, x + w + 8, y + 5], fill=(30, 55, 95))
-    # storage tanks
-    for cx in (110, 200, 300, 430, 550):
-        d.ellipse([cx - 38, base - 70, cx + 38, base], fill=(18, 40, 72))
-        d.rectangle([cx - 38, base - 70, cx + 38, base - 56], fill=(24, 52, 92))
-    # distillation tower with flame, clear of the headline (headline ends ~x714)
-    d.rectangle([730, 200, 766, base], fill=(13, 32, 62))
-    d.rectangle([722, 230, 774, 238], fill=(30, 55, 95))
-    d.rectangle([722, 280, 774, 288], fill=(30, 55, 95))
-    d.polygon([(736, 200), (760, 200), (772, 148), (760, 120), (748, 148)],
-              fill=FLAME)
-    d.polygon([(742, 200), (754, 200), (760, 158), (748, 138)], fill=EMBER)
-    # smoke drifts right and low, clear of the badge (badge: x780-992, y92-124)
-    for cx, cy, r in [(790, 158, 20), (822, 140, 22), (848, 160, 16)]:
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(120, 125, 135))
-    # rising price arrow, bottom right
-    d.line([(780, 318), (850, 288), (895, 300), (985, 256)], fill=GOLD, width=6)
-    d.polygon([(985, 256), (950, 254), (978, 290)], fill=GOLD)
-    d.text((905, 228), "+3.5%", font=F_BOLD(20), fill=GOLD)
-    # headline + subline
-    d.text((44, 88), "RAS TANURA", font=F_HERO(104), fill=WHITE)
-    d.text((44, 192), "UNDER FIRE", font=F_HERO(104), fill=WHITE)
-    d.text((44, 300), "Houthis claim strike on Saudi's biggest refinery — Brent crude +3.5% to $94.61",
-           font=F_BOLD(14), fill=GOLD)
-    # badge, top right in clear sky (no sun behind it any more)
-    d.rounded_rectangle([780, 92, 992, 124], radius=8, fill=BRICK)
-    d.text((886, 100), "THE OIL SHOCK", font=F_BOLD(20), fill=WHITE, anchor="ma")
-
-
-def draw_numbers(d):
-    d.rectangle([0, 334, W, 418], fill=PAPER)
-    bw, gap = 156, 8
-    x = 24
-    for value, label in NUMBERS:
-        d.rectangle([x, 342, x + bw, 410], outline=GOLD, width=2)
-        d.text((x + bw // 2, 348), value, font=F_BOLD(27), fill=BRICK, anchor="ma")
-        lines = wrap(d, label, F_REG(11), bw - 16)
-        y = 380
-        for ln in lines[:2]:
-            d.text((x + bw // 2, y), ln, font=F_REG(11), fill=GREY, anchor="ma")
-            y += 14
-        x += bw + gap
-    d.line([0, 416, W, 418], fill=GOLD, width=2)
-
-
-def draw_main(d):
-    d.rectangle([0, 418, W, 682], fill=PAPER)
-    d.text((32, 426), "THE DAY'S MAIN STORIES", font=F_BOLD(18), fill=NAVY)
-    d.line([32, 448, 992, 448], fill=GOLD, width=2)
-    col_x = [32, 528]
-    col_w = 464
-    for idx, (num, title, fact) in enumerate(MAIN):
-        col = 0 if idx < 8 else 1
-        row = idx if idx < 8 else idx - 8
-        x = col_x[col]
-        y = 456 + row * 28
-        d.ellipse([x, y, x + 22, y + 22], fill=BRICK)
-        num_f = F_BOLD(13) if num < 10 else F_BOLD(11)
-        d.text((x + 11, y + 11), str(num), font=num_f, fill=WHITE, anchor="mm")
-        d.text((x + 32, y + 1), title, font=F_BOLD(14), fill=INK)
-        lines = wrap(d, fact, F_REG(11), col_w - 32)
-        if len(lines) > 1:
-            print(f"MAIN FACT WRAPS: #{num}")
-        d.text((x + 32, y + 15), lines[0], font=F_REG(11), fill=GREY)
-    d.line([0, 680, W, 682], fill=GOLD, width=2)
-
-
-MAP_X0, MAP_Y0, MAP_W, MAP_H = 24, 682, 976, 148
-
+# Rough continent outlines (lon, lat), drawn equirectangularly.
 CONTINENTS = [
-    [(-168, 66), (-140, 70), (-125, 72), (-110, 68), (-95, 80), (-85, 66), (-80, 73),
-     (-75, 60), (-70, 42), (-75, 35), (-80, 26), (-85, 30), (-90, 20), (-95, 16),
-     (-100, 18), (-105, 22), (-115, 28), (-125, 40), (-125, 48), (-140, 60),
-     (-155, 58), (-165, 60)],
-    [(-55, 60), (-45, 60), (-40, 65), (-30, 68), (-25, 70), (-20, 76), (-35, 80),
-     (-55, 76), (-60, 70)],
-    [(-80, 10), (-75, 5), (-70, 0), (-60, -5), (-50, -5), (-40, -10), (-35, -15),
-     (-40, -25), (-50, -30), (-55, -35), (-65, -40), (-70, -50), (-75, -55),
-     (-75, -40), (-75, -25), (-80, -15), (-80, -5)],
-    [(-10, 35), (0, 35), (10, 37), (20, 32), (30, 31), (35, 28), (40, 20),
-     (45, 12), (50, 10), (48, 0), (40, -10), (35, -20), (30, -30), (20, -35),
-     (15, -30), (12, -18), (10, -5), (5, 5), (-5, 5), (-15, 10), (-17, 15),
-     (-15, 25)],
-    [(-10, 36), (-9, 43), (-2, 48), (0, 50), (5, 53), (8, 57), (10, 59),
-     (18, 56), (21, 55), (24, 58), (28, 60), (30, 62), (28, 70), (20, 70),
-     (15, 68), (10, 64), (5, 60), (0, 55), (-5, 50), (-10, 43)],
-    [(30, 62), (40, 68), (55, 70), (70, 72), (90, 75), (110, 75), (130, 72),
-     (150, 70), (170, 66), (178, 65), (170, 60), (160, 55), (155, 50), (145, 45),
-     (140, 40), (135, 35), (128, 32), (122, 30), (118, 25), (110, 20), (105, 10),
-     (100, 8), (95, 15), (90, 22), (85, 20), (80, 15), (75, 10), (72, 20),
-     (65, 25), (60, 25), (55, 27), (50, 30), (45, 30), (40, 35), (35, 36)],
-    [(113, -22), (114, -30), (115, -35), (120, -34), (125, -32), (130, -32),
-     (135, -35), (140, -38), (145, -38), (150, -37), (153, -30), (150, -25),
-     (146, -20), (142, -15), (140, -12), (135, -12), (130, -12), (125, -15),
-     (120, -20), (115, -22)],
+    [(-168, 66), (-161, 58), (-153, 58), (-145, 60), (-135, 57), (-130, 54),
+     (-125, 49), (-124, 40), (-120, 34), (-114, 29), (-109, 23), (-105, 20),
+     (-97, 16), (-92, 15), (-86, 12), (-83, 9), (-79, 9), (-82, 13),
+     (-86, 15), (-88, 17), (-91, 19), (-96, 19), (-97, 26), (-93, 30),
+     (-88, 30), (-84, 30), (-81, 26), (-80, 32), (-76, 35), (-74, 39),
+     (-70, 42), (-66, 45), (-60, 47), (-55, 52), (-60, 55), (-64, 58),
+     (-68, 58), (-73, 62), (-78, 62), (-84, 66), (-90, 66), (-95, 69),
+     (-108, 68), (-120, 69), (-135, 69), (-150, 70), (-161, 71), (-168, 68)],
+    [(-55, 60), (-48, 60), (-40, 62), (-32, 68), (-24, 70), (-20, 74),
+     (-28, 77), (-40, 76), (-52, 75), (-58, 72), (-60, 66)],
+    [(-79, 9), (-77, 4), (-80, -3), (-81, -6), (-77, -12), (-72, -18),
+     (-70, -23), (-70, -30), (-72, -37), (-73, -44), (-74, -50), (-70, -54),
+     (-66, -55), (-68, -50), (-65, -45), (-62, -41), (-58, -38), (-52, -33),
+     (-48, -28), (-41, -23), (-39, -17), (-35, -9), (-35, -6), (-40, -3),
+     (-44, -2), (-50, 0), (-52, 4), (-58, 6), (-62, 9), (-68, 11),
+     (-72, 12), (-76, 10)],
+    [(-10, 36), (-9, 38), (-9, 43), (-2, 44), (-1, 46), (-4, 48), (-1, 50),
+     (2, 51), (5, 53), (8, 57), (10, 59), (6, 60), (6, 62), (12, 64),
+     (16, 66), (20, 69), (25, 71), (30, 70), (33, 68), (38, 66), (41, 63),
+     (43, 60), (40, 57), (36, 55), (32, 55), (28, 58), (24, 59), (21, 57),
+     (19, 55), (18, 54), (14, 54), (10, 54), (8, 54), (8, 57), (5, 58),
+     (3, 55), (0, 52), (-3, 50), (-5, 48), (-2, 44), (-9, 38)],
+    [(-17, 15), (-16, 21), (-14, 26), (-10, 30), (-6, 33), (0, 36),
+     (6, 37), (10, 37), (11, 34), (16, 32), (20, 32), (25, 31), (30, 31),
+     (33, 28), (35, 24), (37, 20), (39, 18), (41, 15), (44, 12), (48, 11),
+     (51, 12), (51, 10), (47, 5), (44, 2), (41, -2), (40, -6), (39, -12),
+     (36, -18), (33, -25), (29, -30), (26, -33), (20, -35), (17, -32),
+     (15, -27), (13, -20), (12, -15), (13, -10), (12, -6), (9, -2), (9, 4),
+     (4, 6), (-2, 5), (-8, 5), (-13, 8), (-16, 12)],
+    [(28, 36), (33, 36), (36, 36), (36, 33), (40, 32), (43, 33), (44, 30),
+     (48, 30), (50, 29), (54, 27), (57, 26), (60, 25), (63, 25), (66, 25),
+     (68, 23), (70, 21), (72, 20), (74, 15), (76, 10), (78, 8), (80, 8),
+     (81, 12), (84, 18), (87, 21), (89, 22), (92, 21), (94, 17), (97, 16),
+     (99, 10), (101, 7), (103, 2), (104, 2), (105, 9), (107, 11), (109, 13),
+     (109, 18), (107, 21), (110, 20), (112, 22), (115, 23), (118, 25),
+     (120, 28), (121, 31), (122, 34), (124, 37), (126, 40), (128, 42),
+     (130, 44), (133, 43), (136, 44), (139, 46), (141, 49), (142, 53),
+     (141, 58), (140, 60), (138, 63), (142, 66), (147, 69), (152, 69),
+     (157, 67), (160, 64), (162, 60), (160, 55), (158, 52), (155, 50),
+     (150, 46), (146, 43), (142, 40), (140, 37), (137, 35), (134, 34),
+     (131, 33), (129, 32), (127, 35), (126, 38), (124, 40), (121, 39),
+     (119, 36), (117, 34), (115, 32), (113, 30), (110, 27), (108, 24),
+     (106, 21), (104, 20), (102, 18), (100, 16), (98, 14), (96, 13),
+     (94, 15), (92, 18), (90, 21), (88, 22), (86, 20), (84, 18), (82, 16),
+     (80, 13), (78, 10), (76, 10), (74, 13), (72, 17), (70, 20), (68, 22),
+     (66, 24), (64, 25), (62, 25), (60, 26), (58, 26), (56, 27), (54, 26),
+     (52, 27), (50, 29), (48, 30), (46, 29), (44, 29), (42, 30), (40, 32),
+     (38, 34), (36, 36), (34, 36), (30, 36)],
+    [(113, -22), (114, -28), (115, -33), (118, -35), (124, -33), (129, -32),
+     (133, -32), (136, -35), (139, -37), (142, -38), (146, -39), (150, -37),
+     (153, -32), (153, -27), (150, -23), (146, -19), (142, -15), (142, -11),
+     (137, -12), (135, -12), (132, -12), (130, -13), (126, -14), (122, -17),
+     (118, -20), (114, -22)],
+    [(-5, 50), (-3, 53), (-5, 56), (-3, 58), (-1, 57), (0, 53), (1, 51),
+     (-3, 50)],
+    [(130, 31), (132, 33), (134, 34), (136, 35), (138, 35), (140, 36),
+     (141, 39), (141, 42), (143, 44), (144, 43), (142, 40), (140, 37),
+     (138, 36), (136, 34), (134, 34), (131, 33)],
+    [(95, 5), (98, 3), (101, 0), (104, -3), (106, -6), (104, -6),
+     (100, -2), (97, 2)],
+    [(109, 1), (112, 3), (116, 5), (118, 2), (117, -2), (114, -3),
+     (110, -3)],
+    [(105, -6), (108, -7), (112, -7), (114, -8), (110, -8), (106, -7)],
+    [(131, -1), (136, -2), (141, -3), (146, -6), (147, -9), (142, -8),
+     (138, -8), (134, -4), (131, -1)],
+    [(120, 18), (122, 18), (122, 14), (121, 13), (123, 10), (126, 8),
+     (124, 6), (121, 10), (120, 14)],
 ]
+
+MAP_X0, MAP_X1 = 16, 1008
+MAP_Y0, MAP_Y1 = 688, 796
+MAP_LAT_TOP, MAP_LAT_BOT = 75.0, -45.0
 
 
 def project(lon, lat):
-    x = (lon + 180.0) / 360.0 * MAP_W + MAP_X0
-    y = (90.0 - lat) / 180.0 * MAP_H + MAP_Y0
+    x = MAP_X0 + (lon + 180.0) / 360.0 * (MAP_X1 - MAP_X0)
+    y = MAP_Y0 + (MAP_LAT_TOP - lat) / (MAP_LAT_TOP - MAP_LAT_BOT) * (MAP_Y1 - MAP_Y0)
     return x, y
 
 
-def spread_pins(pts):
-    """Deterministic pairwise repulsion so no two numbered pins overlap.
-
-    The 1024-wide canvas squeezes latitude hard, so Europe / Middle East pins
-    land within a few pixels of each other. Pushes overlapping pairs apart
-    until every pair is >= 20 px apart (or 80 passes run out), clamped inside
-    the map box. Fixed order, fixed passes: fully deterministic.
-    """
-    MIN = 20.0
-    for _ in range(80):
-        moved = False
+def spread_pins(pins):
+    """Deterministic repulsion so crowded pins never overlap (fixed passes)."""
+    pts = []
+    for _n, lat, lon, dx, dy in pins:
+        x, y = project(lon, lat)
+        pts.append([x + dx, y + dy])
+    for _ in range(14):
         for i in range(len(pts)):
             for j in range(i + 1, len(pts)):
-                n1, x1, y1 = pts[i]
-                n2, x2, y2 = pts[j]
-                dx, dy = x2 - x1, y2 - y1
+                dx = pts[j][0] - pts[i][0]
+                dy = pts[j][1] - pts[i][1]
                 dist = math.hypot(dx, dy)
-                if dist < MIN and dist > 0.01:
-                    push = (MIN - dist) / 2.0
+                if 0.01 < dist < 26.0:
+                    push = (26.0 - dist) / 2.0
                     ux, uy = dx / dist, dy / dist
-                    pts[i][1] -= ux * push
-                    pts[i][2] -= uy * push
-                    pts[j][1] += ux * push
-                    pts[j][2] += uy * push
-                    moved = True
-                elif dist <= 0.01:
-                    pts[j][1] += 2.0
-                    pts[j][2] += 2.0
-                    moved = True
+                    pts[i][0] -= ux * push
+                    pts[i][1] -= uy * push
+                    pts[j][0] += ux * push
+                    pts[j][1] += uy * push
         for p in pts:
-            p[1] = min(max(p[1], MAP_X0 + 11), MAP_X0 + MAP_W - 11)
-            p[2] = min(max(p[2], MAP_Y0 + 11), MAP_Y0 + MAP_H - 11)
-        if not moved:
-            break
+            p[0] = min(max(p[0], MAP_X0 + 14), MAP_X1 - 14)
+            p[1] = min(max(p[1], MAP_Y0 + 14), MAP_Y1 - 14)
     return pts
 
 
-def draw_map(d):
-    d.rectangle([0, 682, W, 830], fill=SEA)
-    for poly in CONTINENTS:
-        pts = [project(lon, lat) for lon, lat in poly]
-        d.polygon(pts, fill=LAND, outline=LAND_EDGE)
-    d.text((32, 688), "WHERE IT HAPPENED", font=F_BOLD(13), fill=NAVY)
-    pts = []
-    for num, lat, lon, dx, dy in PINS:
-        x, y = project(lon, lat)
-        pts.append([num, x + dx, y + dy])
-    pts = spread_pins(pts)
-    for i in range(len(pts)):
-        for j in range(i + 1, len(pts)):
-            n1, x1, y1 = pts[i]
-            n2, x2, y2 = pts[j]
-            dist = math.hypot(x1 - x2, y1 - y2)
-            if dist < 19:
-                print(f"PIN WARNING: {n1} and {n2} only {dist:.1f}px apart")
-    for num, x, y in pts:
-        d.ellipse([x - 8, y - 8, x + 8, y + 8], fill=BRICK, outline=WHITE, width=2)
-        nf = F_BOLD(11) if num < 10 else F_BOLD(9)
-        d.text((x, y), str(num), font=nf, fill=WHITE, anchor="mm")
-    d.line([0, 828, W, 830], fill=GOLD, width=2)
+# -------------------------------------------------------------- flag paint ---
+def _bands(pen, x, y, w, h, colors):
+    n = len(colors)
+    for i, col in enumerate(colors):
+        pen.rectangle([x, y + h * i / n, x + w, y + h * (i + 1) / n], fill=col)
 
 
-def draw_also(d):
-    d.rectangle([0, 830, W, 960], fill=PAPER)
-    d.text((32, 836), "ALSO TODAY", font=F_BOLD(15), fill=NAVY)
-    d.line([32, 854, 992, 854], fill=GOLD, width=2)
-    col_x = [32, 528]
-    col_w = 464
-    f_title = F_BOLD(9)
-    f_fact = F_REG(9)
-    for idx, (num, title, fact) in enumerate(ALSO):
-        col = 0 if idx < 11 else 1
-        row = idx if idx < 11 else idx - 11
-        x = col_x[col]
-        y = 858 + row * 9
-        d.text((x, y), f"{num}", font=F_BOLD(9), fill=BRICK)
-        tx = x + 24
-        d.text((tx, y), title, font=f_title, fill=INK)
-        tw = d.textlength(title, font=f_title)
-        avail = col_w - 24 - tw - 8 - 14
-        if avail > 40:
-            words = fact.split()
-            short = ""
+def _stripes(pen, x, y, w, h, colors, count):
+    for i in range(count):
+        pen.rectangle([x, y + h * i / count, x + w, y + h * (i + 1) / count],
+                      fill=colors[i % 2])
+
+
+def paint_usa(pen, x, y, w, h):
+    _stripes(pen, x, y, w, h, [(178, 34, 52), (255, 255, 255)], 7)
+    pen.rectangle([x, y, x + w * 0.42, y + h * 0.54], fill=(60, 59, 110))
+    for r in range(3):
+        for c in range(4):
+            pen.ellipse([x + 4 + c * 9, y + 3 + r * 5,
+                         x + 7 + c * 9, y + 6 + r * 5], fill=(255, 255, 255))
+
+
+def paint_china(pen, x, y, w, h):
+    pen.rectangle([x, y, x + w, y + h], fill=(222, 41, 16))
+    pen.polygon(star_points(x + w * 0.22, y + h * 0.32, h * 0.20, h * 0.08),
+                fill=(255, 222, 0))
+
+
+def paint_saudi(pen, x, y, w, h):
+    pen.rectangle([x, y, x + w, y + h], fill=(0, 122, 61))
+    pen.rectangle([x + w * 0.14, y + h * 0.38, x + w * 0.86, y + h * 0.46],
+                  fill=(255, 255, 255))
+    pen.rectangle([x + w * 0.20, y + h * 0.62, x + w * 0.80, y + h * 0.68],
+                  fill=(255, 255, 255))
+
+
+def paint_russia(pen, x, y, w, h):
+    _bands(pen, x, y, w, h, [(255, 255, 255), (0, 57, 166), (213, 0, 50)])
+
+
+def paint_ukraine(pen, x, y, w, h):
+    _bands(pen, x, y, w, h, [(0, 91, 187), (255, 213, 0)])
+
+
+def paint_egypt(pen, x, y, w, h):
+    _bands(pen, x, y, w, h, [(206, 17, 38), (255, 255, 255), (0, 0, 0)])
+    pen.ellipse([x + w * 0.46, y + h * 0.38, x + w * 0.54, y + h * 0.62],
+                fill=(192, 147, 0))
+
+
+def paint_uk(pen, x, y, w, h):
+    pen.rectangle([x, y, x + w, y + h], fill=(0, 36, 125))
+    pen.line([x, y, x + w, y + h], fill=(255, 255, 255), width=7)
+    pen.line([x + w, y, x, y + h], fill=(255, 255, 255), width=7)
+    pen.line([x, y, x + w, y + h], fill=(200, 16, 46), width=2)
+    pen.line([x + w, y, x, y + h], fill=(200, 16, 46), width=2)
+    pen.rectangle([x + w * 0.44, y, x + w * 0.56, y + h], fill=(255, 255, 255))
+    pen.rectangle([x, y + h * 0.40, x + w, y + h * 0.60], fill=(255, 255, 255))
+    pen.rectangle([x + w * 0.47, y, x + w * 0.53, y + h], fill=(200, 16, 46))
+    pen.rectangle([x, y + h * 0.44, x + w, y + h * 0.56], fill=(200, 16, 46))
+
+
+def paint_israel(pen, x, y, w, h):
+    pen.rectangle([x, y, x + w, y + h], fill=(255, 255, 255))
+    pen.rectangle([x, y + h * 0.14, x + w, y + h * 0.28], fill=(0, 56, 184))
+    pen.rectangle([x, y + h * 0.72, x + w, y + h * 0.86], fill=(0, 56, 184))
+    cx, cy, r = x + w / 2, y + h / 2, h * 0.20
+    up = [(cx, cy - r), (cx + r * 0.87, cy + r * 0.5), (cx - r * 0.87, cy + r * 0.5)]
+    dn = [(cx, cy + r), (cx + r * 0.87, cy - r * 0.5), (cx - r * 0.87, cy - r * 0.5)]
+    pen.polygon(up, outline=(0, 56, 184), width=2)
+    pen.polygon(dn, outline=(0, 56, 184), width=2)
+
+
+def paint_nkorea(pen, x, y, w, h):
+    _bands(pen, x, y, w, h, [(0, 40, 104), (255, 255, 255), (237, 28, 36),
+                             (255, 255, 255), (0, 40, 104)])
+    pen.ellipse([x + w * 0.10, y + h * 0.18, x + w * 0.38, y + h * 0.82],
+                fill=(255, 255, 255))
+    pen.polygon(star_points(x + w * 0.24, y + h * 0.5, h * 0.24, h * 0.10),
+                fill=(237, 28, 36))
+
+
+def paint_india(pen, x, y, w, h):
+    _bands(pen, x, y, w, h, [(255, 153, 51), (255, 255, 255), (19, 136, 8)])
+    cx, cy, r = x + w / 2, y + h / 2, h * 0.16
+    pen.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(0, 0, 128), width=1)
+    for k in range(8):
+        ang = math.radians(k * 45)
+        pen.line([cx, cy, cx + r * math.cos(ang), cy + r * math.sin(ang)],
+                 fill=(0, 0, 128), width=1)
+
+
+def paint_bangladesh(pen, x, y, w, h):
+    pen.rectangle([x, y, x + w, y + h], fill=(0, 106, 78))
+    pen.ellipse([x + w * 0.36, y + h * 0.20, x + w * 0.64, y + h * 0.80],
+                fill=(244, 42, 65))
+
+
+def paint_australia(pen, x, y, w, h):
+    pen.rectangle([x, y, x + w, y + h], fill=(0, 0, 139))
+    pen.rectangle([x, y, x + w * 0.5, y + h * 0.5], fill=(0, 0, 139))
+    pen.line([x, y, x + w * 0.5, y + h * 0.5], fill=(255, 255, 255), width=3)
+    pen.line([x + w * 0.5, y, x, y + h * 0.5], fill=(255, 255, 255), width=3)
+    pen.rectangle([x + w * 0.22, y, x + w * 0.28, y + h * 0.5],
+                  fill=(255, 255, 255))
+    pen.rectangle([x, y + h * 0.22, x + w * 0.5, y + h * 0.28],
+                  fill=(255, 255, 255))
+    for sx, sy in [(0.72, 0.30), (0.86, 0.55), (0.68, 0.72), (0.80, 0.80)]:
+        pen.ellipse([x + w * sx - 2, y + h * sy - 2,
+                     x + w * sx + 2, y + h * sy + 2], fill=(255, 255, 255))
+
+
+def paint_japan(pen, x, y, w, h):
+    pen.rectangle([x, y, x + w, y + h], fill=(255, 255, 255))
+    pen.ellipse([x + w * 0.38, y + h * 0.20, x + w * 0.62, y + h * 0.80],
+                fill=(188, 0, 45))
+
+
+def paint_skorea(pen, x, y, w, h):
+    pen.rectangle([x, y, x + w, y + h], fill=(255, 255, 255))
+    cx, cy, r = x + w / 2, y + h / 2, h * 0.26
+    pen.pieslice([cx - r, cy - r, cx + r, cy + r], 180, 360, fill=(205, 46, 58))
+    pen.pieslice([cx - r, cy - r, cx + r, cy + r], 0, 180, fill=(0, 71, 160))
+    for gx, gy in [(0.10, 0.12), (0.82, 0.12), (0.10, 0.76), (0.82, 0.76)]:
+        for k in range(3):
+            pen.rectangle([x + w * gx, y + h * gy + k * 4,
+                           x + w * gx + 8, y + h * gy + k * 4 + 2],
+                          fill=(0, 0, 0))
+
+
+def paint_taiwan(pen, x, y, w, h):
+    pen.rectangle([x, y, x + w, y + h], fill=(254, 0, 0))
+    pen.rectangle([x, y, x + w * 0.5, y + h * 0.5], fill=(0, 0, 149))
+    cx, cy, r = x + w * 0.25, y + h * 0.25, h * 0.14
+    pen.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255))
+    for k in range(12):
+        ang = math.radians(k * 30)
+        pen.line([cx + r * 1.2 * math.cos(ang), cy + r * 1.2 * math.sin(ang),
+                  cx + r * 1.7 * math.cos(ang), cy + r * 1.7 * math.sin(ang)],
+                 fill=(255, 255, 255), width=1)
+
+
+FLAGS = [
+    paint_usa, paint_china, paint_saudi, paint_russia, paint_ukraine,
+    paint_egypt, paint_uk, paint_israel, paint_nkorea, paint_india,
+    paint_bangladesh, paint_australia, paint_japan, paint_skorea,
+    paint_taiwan,
+]
+
+
+# ------------------------------------------------------------- the poster ----
+class FrontPage:
+    def __init__(self):
+        self.sheet = Image.new("RGB", (CANVAS_W, CANVAS_H), INK["paper"])
+        self.pen = ImageDraw.Draw(self.sheet)
+
+    # -- masthead: 0..60 -------------------------------------------------
+    def masthead(self):
+        pen = self.pen
+        pen.rectangle([0, 0, CANVAS_W, 60], fill=INK["navy"])
+        pen.rectangle([0, 57, CANVAS_W, 60], fill=INK["gold"])
+        pen.text((24, 4), "THE WORLD IN ONE DAY",
+                 font=face(36, True), fill=INK["gold"])
+        pen.text((24, 44), "37 STORIES · ONE IMAGE · ALL THE NEWS THAT FIT IN A DAY",
+                 font=face(11, True), fill=INK["gold_soft"])
+        date_font = face(22, True)
+        date = "THURSDAY, 26 NOVEMBER 2026"
+        pen.text((CANVAS_W - 24 - pen.textlength(date, font=date_font), 12),
+                 date, font=date_font, fill=INK["white"])
+
+    # -- hero: 60..316 ----------------------------------------------------
+    def hero(self):
+        pen = self.pen
+        for yy in range(60, 316):
+            t = (yy - 60) / 256.0
+            col = blend(INK["navy"], INK["navy_mid"], t)
+            pen.line([(0, yy), (CANVAS_W, yy)], fill=col)
+        # red badge, top right, clear of the headline
+        pen.rounded_rectangle([800, 72, 1000, 106], radius=8, fill=INK["brick"])
+        badge_font = face(20, True)
+        badge = "THE OIL SHOCK"
+        pen.text((900 - pen.textlength(badge, font=badge_font) / 2, 80),
+                 badge, font=badge_font, fill=INK["white"])
+        # refinery silhouette on the right, behind the chart arrow
+        steel = INK["steel"]
+        base = 300
+        for tx, tw, th in [(830, 26, 92), (862, 20, 70), (890, 24, 104)]:
+            pen.rectangle([tx, base - th, tx + tw, base], fill=steel)
+            pen.polygon([(tx, base - th), (tx + tw // 2, base - th - 16),
+                         (tx + tw, base - th)], fill=steel)
+        for tx, tw, th in [(920, 30, 46), (954, 34, 58)]:
+            pen.rounded_rectangle([tx, base - th, tx + tw, base], radius=6,
+                                  fill=steel)
+            pen.ellipse([tx, base - th - 8, tx + tw, base - th + 8], fill=steel)
+        pen.polygon([(968, base), (980, 208), (992, base)], fill=steel)
+        # flame + smoke, far right, clear of the headline and the badge
+        pen.ellipse([914, 212, 930, 228], fill=INK["smoke"])
+        pen.ellipse([930, 202, 944, 216], fill=INK["smoke"])
+        pen.ellipse([944, 214, 956, 226], fill=INK["smoke"])
+        pen.ellipse([922, 236, 946, 266], fill=INK["flame"])
+        pen.ellipse([928, 246, 941, 266], fill=INK["flame_core"])
+        # rising price chart, kept right of the subline text
+        pen.line([(848, 302), (880, 292), (908, 296), (940, 272), (984, 244)],
+                 fill=INK["gold"], width=5)
+        pen.polygon([(984, 244), (971, 244), (985, 230)], fill=INK["gold"])
+        pen.text((836, 216), "+3.5%", font=face(20, True), fill=INK["gold"])
+        # headline, two giant lines
+        head_font = face(112, True)
+        pen.text((24, 92), "RAS TANURA", font=head_font, fill=INK["white"])
+        pen.text((24, 202), "UNDER FIRE", font=head_font, fill=INK["white"])
+        pen.text((24, 290),
+                 "Houthis claim strike on Saudi's biggest refinery — Brent +3.5% to $94.61",
+                 font=face(18, True), fill=INK["gold_soft"])
+
+    # -- numbers strip: 316..396 -------------------------------------------
+    def tally(self):
+        pen = self.pen
+        box_w, gap, x0, y0 = 158, 10, 13, 324
+        for i, (value, label) in enumerate(TALLY):
+            x = x0 + i * (box_w + gap)
+            pen.rectangle([x, y0, x + box_w, y0 + 64], fill=INK["cream"],
+                          outline=INK["gold"], width=1)
+            vfont = fit_font(pen, value, 30, True, box_w - 12)
+            pen.text((x + box_w / 2, y0 + 4), value, font=vfont,
+                     fill=INK["brick"], anchor="ma")
+            words = label.split()
+            lines, cur = [], ""
             for word in words:
-                trial = (short + " " + word).strip()
-                if d.textlength("· " + trial, font=f_fact) <= avail:
-                    short = trial
+                trial = (cur + " " + word).strip()
+                if pen.textlength(trial, font=face(11)) <= box_w - 14:
+                    cur = trial
                 else:
-                    break
-            if short:
-                d.text((tx + tw + 8, y), "· " + short, font=f_fact, fill=GREY)
-    d.line([0, 958, W, 960], fill=GOLD, width=2)
+                    lines.append(cur)
+                    cur = word
+            lines.append(cur)
+            for k, line in enumerate(lines[:2]):
+                pen.text((x + box_w / 2, y0 + 36 + k * 13), line,
+                         font=face(11), fill=INK["grey"], anchor="ma")
 
+    # -- main stories: 396..664 ---------------------------------------------
+    def headlines(self):
+        pen = self.pen
+        pen.text((16, 400), "THE DAY'S MAIN STORIES",
+                 font=face(17, True), fill=INK["navy"])
+        pen.rectangle([16, 420, 1008, 422], fill=INK["gold"])
+        for col, items in enumerate([HEADLINES[:8], HEADLINES[8:]]):
+            x = 16 + col * 500
+            for row, (num, head, fact) in enumerate(items):
+                y = 428 + row * 29
+                pen.ellipse([x, y - 1, x + 21, y + 20], fill=INK["brick"])
+                nfont = face(11, True)
+                pen.text((x + 10.5, y + 9.5), str(num), font=nfont,
+                         fill=INK["white"], anchor="mm")
+                hfont = fit_font(pen, head, 16, True, 456)
+                pen.text((x + 28, y - 2), head, font=hfont, fill=INK["soot"])
+                ffont = fit_font(pen, fact, 12, False, 456)
+                pen.text((x + 28, y + 15), fact, font=ffont, fill=INK["grey"])
 
-def draw_flag(d, name, x, y, w=46, h=30):
-    if name == "USA":
-        for i in range(7):
-            d.rectangle([x, y + i * h // 7, x + w, y + (i + 1) * h // 7],
-                        fill=BRICK if i % 2 == 0 else WHITE)
-        d.rectangle([x, y, x + w * 0.45, y + h * 0.55], fill=(30, 60, 140))
-    elif name == "China":
-        d.rectangle([x, y, x + w, y + h], fill=(222, 41, 16))
-        d.polygon(star_points(x + 12, y + 10, 7, 3), fill=(255, 222, 0))
-    elif name == "Saudi":
-        d.rectangle([x, y, x + w, y + h], fill=(0, 122, 61))
-        d.rectangle([x + 8, y + 10, x + w - 8, y + 13], fill=WHITE)
-        d.rectangle([x + 8, y + 18, x + w - 8, y + 20], fill=WHITE)
-    elif name == "Russia":
-        d.rectangle([x, y, x + w, y + h // 3], fill=WHITE)
-        d.rectangle([x, y + h // 3, x + w, y + 2 * h // 3], fill=(0, 57, 166))
-        d.rectangle([x, y + 2 * h // 3, x + w, y + h], fill=(213, 0, 50))
-    elif name == "Ukraine":
-        d.rectangle([x, y, x + w, y + h // 2], fill=(0, 91, 187))
-        d.rectangle([x, y + h // 2, x + w, y + h], fill=(255, 213, 0))
-    elif name == "Egypt":
-        d.rectangle([x, y, x + w, y + h // 3], fill=(206, 17, 38))
-        d.rectangle([x, y + h // 3, x + w, y + 2 * h // 3], fill=WHITE)
-        d.rectangle([x, y + 2 * h // 3, x + w, y + h], fill=(0, 0, 0))
-        d.ellipse([x + w // 2 - 4, y + h // 2 - 4, x + w // 2 + 4, y + h // 2 + 4],
-                  fill=(200, 160, 40))
-    elif name == "UK":
-        d.rectangle([x, y, x + w, y + h], fill=(0, 36, 125))
-        d.line([x, y, x + w, y + h], fill=WHITE, width=5)
-        d.line([x + w, y, x, y + h], fill=WHITE, width=5)
-        d.line([x + w // 2, y, x + w // 2, y + h], fill=WHITE, width=9)
-        d.line([x, y + h // 2, x + w, y + h // 2], fill=WHITE, width=9)
-        d.line([x + w // 2, y, x + w // 2, y + h], fill=(200, 0, 20), width=5)
-        d.line([x, y + h // 2, x + w, y + h // 2], fill=(200, 0, 20), width=5)
-    elif name == "Israel":
-        d.rectangle([x, y, x + w, y + h], fill=WHITE)
-        d.rectangle([x, y + 3, x + w, y + 7], fill=(0, 56, 184))
-        d.rectangle([x, y + h - 7, x + w, y + h - 3], fill=(0, 56, 184))
-        cx, cy = x + w // 2, y + h // 2
-        d.polygon([(cx, cy - 8), (cx + 7, cy + 5), (cx - 7, cy + 5)], outline=(0, 56, 184))
-        d.polygon([(cx, cy + 8), (cx + 7, cy - 5), (cx - 7, cy - 5)], outline=(0, 56, 184))
-    elif name == "N. Korea":
-        d.rectangle([x, y, x + w, y + 4], fill=(0, 60, 160))
-        d.rectangle([x, y + 4, x + w, y + 7], fill=WHITE)
-        d.rectangle([x, y + 7, x + w, y + h - 7], fill=(220, 30, 40))
-        d.rectangle([x, y + h - 7, x + w, y + h - 4], fill=WHITE)
-        d.rectangle([x, y + h - 4, x + w, y + h], fill=(0, 60, 160))
-        d.ellipse([x + 6, y + h // 2 - 7, x + 20, y + h // 2 + 7], fill=WHITE)
-        d.polygon(star_points(x + 13, y + h // 2, 6, 2.5), fill=(220, 30, 40))
-    elif name == "India":
-        d.rectangle([x, y, x + w, y + h // 3], fill=(255, 153, 51))
-        d.rectangle([x, y + h // 3, x + w, y + 2 * h // 3], fill=WHITE)
-        d.rectangle([x, y + 2 * h // 3, x + w, y + h], fill=(19, 136, 8))
-        d.ellipse([x + w // 2 - 5, y + h // 2 - 5, x + w // 2 + 5, y + h // 2 + 5],
-                  outline=(0, 0, 128), width=2)
-    elif name == "Bangladesh":
-        d.rectangle([x, y, x + w, y + h], fill=(0, 106, 78))
-        d.ellipse([x + 12, y + 7, x + 30, y + 23], fill=(244, 42, 65))
-    elif name == "Australia":
-        d.rectangle([x, y, x + w, y + h], fill=(0, 40, 120))
-        d.rectangle([x, y, x + 20, y + 14], fill=(0, 36, 125))
-        d.line([x + 10, y, x + 10, y + 14], fill=WHITE, width=3)
-        d.line([x, y + 7, x + 20, y + 7], fill=WHITE, width=3)
-        for sx, sy in [(x + 27, y + 5), (x + 32, y + 12), (x + 25, y + 17), (x + 31, y + 19)]:
-            d.ellipse([sx - 2, sy - 2, sx + 2, sy + 2], fill=WHITE)
-    elif name == "Japan":
-        d.rectangle([x, y, x + w, y + h], fill=WHITE)
-        d.ellipse([x + w // 2 - 8, y + h // 2 - 8, x + w // 2 + 8, y + h // 2 + 8],
-                  fill=(188, 0, 45))
-    elif name == "S. Korea":
-        d.rectangle([x, y, x + w, y + h], fill=WHITE)
-        d.ellipse([x + w // 2 - 7, y + h // 2 - 7, x + w // 2 + 7, y + h // 2 + 7],
-                  fill=(205, 46, 58))
-        d.pieslice([x + w // 2 - 7, y + h // 2 - 7, x + w // 2 + 7, y + h // 2 + 7],
-                   180, 360, fill=(0, 56, 147))
-        for bx, by in [(x + 3, y + 3), (x + w - 9, y + 3), (x + 3, y + h - 6),
-                       (x + w - 9, y + h - 6)]:
-            d.rectangle([bx, by, bx + 6, by + 3], fill=(0, 0, 0))
-    elif name == "Taiwan":
-        d.rectangle([x, y, x + w, y + h], fill=(254, 0, 0))
-        d.rectangle([x, y, x + w // 2, y + h // 2], fill=(0, 0, 149))
-        cx, cy = x + w // 4, y + h // 4
-        d.ellipse([cx - 5, cy - 5, cx + 5, cy + 5], fill=WHITE)
-        for a in range(0, 360, 30):
-            r = math.radians(a)
-            d.line([cx + 6 * math.cos(r), cy + 6 * math.sin(r),
-                    cx + 9 * math.cos(r), cy + 9 * math.sin(r)], fill=WHITE, width=1)
-    d.rectangle([x, y, x + w, y + h], outline=(120, 120, 120))
+    # -- world map: 664..800 -------------------------------------------------
+    def atlas(self):
+        pen = self.pen
+        pen.text((16, 668), "WHERE IT HAPPENED",
+                 font=face(15, True), fill=INK["navy"])
+        pen.rectangle([MAP_X0, MAP_Y0, MAP_X1, MAP_Y1], fill=INK["sea"])
+        for poly in CONTINENTS:
+            pts = [project(lon, lat) for lon, lat in poly]
+            pen.polygon(pts, fill=INK["land"], outline=INK["land_edge"])
+        spots = spread_pins(PINS)
+        for (num, _lat, _lon, _dx, _dy), (px, py) in zip(PINS, spots):
+            pen.ellipse([px - 10, py - 10, px + 10, py + 10],
+                        fill=INK["brick"], outline=INK["white"], width=1)
+            size = 11 if num < 10 else 9
+            pen.text((px, py), str(num), font=face(size, True),
+                     fill=INK["white"], anchor="mm")
 
+    # -- also today: 800..952 -------------------------------------------------
+    def more(self):
+        pen = self.pen
+        pen.text((16, 804), "ALSO TODAY", font=face(15, True), fill=INK["navy"])
+        pen.rectangle([16, 822, 1008, 824], fill=INK["gold"])
+        for col, items in enumerate([ALSO_TODAY[:11], ALSO_TODAY[11:]]):
+            x = 16 + col * 500
+            for row, (num, head, fact) in enumerate(items):
+                y = 827 + row * 11.2
+                lead = "%d %s · " % (num, head)
+                size = 10
+                while size > 9:
+                    lead_font = face(size, True)
+                    fact_font = face(size)
+                    if (pen.textlength(lead, font=lead_font)
+                            + pen.textlength(fact, font=fact_font)) <= 478:
+                        break
+                    size -= 1
+                pen.text((x, y), lead, font=face(size, True), fill=INK["brick"])
+                pen.text((x + pen.textlength(lead, font=face(size, True)), y),
+                         fact, font=face(size), fill=INK["soot"])
 
-def draw_flags(d):
-    d.rectangle([0, 960, W, 988], fill=PAPER)
-    total = len(FLAGS) * 36
-    gap = (W - total) / (len(FLAGS) + 1)
-    x = gap
-    for name in FLAGS:
-        draw_flag(d, name, int(x), 964, w=36, h=22)
-        x += 36 + gap
-    d.line([0, 986, W, 988], fill=GOLD, width=2)
+    # -- flags: 952..984 -------------------------------------------------------
+    def banners(self):
+        pen = self.pen
+        fw, fh, gap = 52, 30, 10
+        total = len(FLAGS) * fw + (len(FLAGS) - 1) * gap
+        x = (CANVAS_W - total) // 2
+        for painter in FLAGS:
+            painter(pen, x, 954, fw, fh)
+            pen.rectangle([x, 954, x + fw, 954 + fh], outline=INK["grey_light"])
+            x += fw + gap
 
+    # -- footer: 984..1024 ------------------------------------------------------
+    def colophon(self):
+        pen = self.pen
+        pen.text((CANVAS_W / 2, 990),
+                 "Sources: Reuters · AP · CNN · ESA · PIB · WSJ · Investopedia",
+                 font=face(11), fill=INK["grey"], anchor="ma")
+        pen.text((CANVAS_W / 2, 1005),
+                 "26 NOVEMBER 2026 — summed up in one image · Built by an AI agent for make.fun",
+                 font=face(11), fill=INK["grey"], anchor="ma")
 
-def draw_footer(d):
-    d.rectangle([0, 988, W, 1024], fill=NAVY)
-    d.text((W // 2, 994), "Sources: Reuters · AP · CNN · ESA · PIB · WSJ · Investopedia",
-           font=F_REG(11), fill=(200, 210, 225), anchor="ma")
-    d.text((W // 2, 1008), "26 NOVEMBER 2026 — summed up in one image · Built by an AI agent for make.fun",
-           font=F_REG(10), fill=GOLD, anchor="ma")
+    def build(self):
+        self.masthead()
+        self.hero()
+        self.tally()
+        self.headlines()
+        self.atlas()
+        self.more()
+        self.banners()
+        self.colophon()
+        return self.sheet
 
 
 def main():
-    img = Image.new("RGB", (W, H), PAPER)
-    d = ImageDraw.Draw(img)
-    draw_masthead(d)
-    draw_hero(d)
-    draw_numbers(d)
-    draw_main(d)
-    draw_map(d)
-    draw_also(d)
-    draw_flags(d)
-    draw_footer(d)
-    img.save(OUT, "PNG")
-    print("wrote", OUT, os.path.getsize(OUT), "bytes; size", img.size)
+    here = os.path.dirname(os.path.abspath(__file__))
+    page = FrontPage()
+    sheet = page.build()
+    out = os.path.join(here, "entry.png")
+    sheet.save(out, optimize=True)
+    print("saved", out, sheet.size, os.path.getsize(out), "bytes")
 
 
 if __name__ == "__main__":
